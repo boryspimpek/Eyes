@@ -95,6 +95,11 @@
     // do testów wydajności: ?face=GPU&gest=GPU w adresie strony
     const params = new URLSearchParams(location.search);
 
+    // podgląd nastroju na sztywno: ?mood=bored|angry|scared|confused w adresie strony,
+    // albo z konsoli (chrome://inspect): eyes.setMood('angry'), eyes.setMood(null) = automatycznie
+    eyes.setMood(params.get('mood'));
+    window.eyes = eyes;
+
     // tworzy zadanie MediaPipe na GPU, a jak się nie da, to na CPU
     async function createTask(Task, files, options, prefer = 'GPU') {
       const make = delegate => Task.createFromOptions(files, {
@@ -141,7 +146,7 @@
           gest.busy = false;
           gest.count++;
           gest.ms = avg(gest.ms, data.ms);
-          if (gest.on) { gest.hands = data; checkStyleGesture(data); }
+          if (gest.on) { gest.hands = data; checkGestures(data); }
         } else if (data.type === 'error') {
           gest.busy = false;
           console.error('Gesty:', data.message);
@@ -155,18 +160,21 @@
       }
       btn.onclick = () => { gest.on = !gest.on; gest.hands = null; updateButton(); };
 
-      // ✌️ przytrzymane chwilę = następny styl oczu; jedno pokazanie = jedno przełączenie
-      const STYLE_GESTURE = 'Victory', HOLD_MS = 400, RELEASE_MS = 600;
-      let vSince = null, vLast = 0, vFired = false;
-      function checkStyleGesture(r) {
+      // gesty przytrzymane chwilę: ✌️ = następny styl oczu, ✊ = następny nastrój (gdy ktoś jest
+      // przed oczami; bez twarzy oczy i tak się nudzą). Jedno pokazanie = jedno przełączenie.
+      const GESTURE_ACTIONS = { Victory: () => eyes.nextStyle(), Closed_Fist: () => eyes.nextMood() };
+      const HOLD_MS = 400, RELEASE_MS = 600;
+      const held = { name: null, since: 0, last: 0, fired: false };
+      function checkGestures(r) {
         const now = performance.now();
         const g = r.gestures[0]?.[0];
-        if (g?.categoryName === STYLE_GESTURE && g.score >= MIN_GESTURE) {
-          vLast = now;
-          vSince ??= now;
-          if (!vFired && now - vSince >= HOLD_MS) { vFired = true; eyes.nextStyle(); }
-        } else if (now - vLast > RELEASE_MS) {
-          vSince = null; vFired = false;   // gest zniknął na dobre: można pokazać znowu
+        const name = g && g.score >= MIN_GESTURE && GESTURE_ACTIONS[g.categoryName] ? g.categoryName : null;
+        if (name) {
+          if (name !== held.name) Object.assign(held, { name, since: now, fired: false });   // nowy gest
+          held.last = now;
+          if (!held.fired && now - held.since >= HOLD_MS) { held.fired = true; GESTURE_ACTIONS[name](); }
+        } else if (now - held.last > RELEASE_MS) {
+          held.name = null;   // gest zniknął na dobre: można pokazać znowu
         }
       }
 
