@@ -8,12 +8,18 @@
   <style>
     body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
     /* scaleX(-1) = lustro, jak w aparacie do selfie; wideo i ramka odbijane razem */
-    video, canvas { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; transform: scaleX(-1); }
-    #hud { position: fixed; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,.7); padding: 10px 12px; border-radius: 6px; border-left: 6px solid #888; line-height: 1.5; white-space: pre-line; }
+    #v, #c { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; transform: scaleX(-1); }
+    #hud { position: fixed; top: 12px; left: 12px; right: 76px; background: rgba(0,0,0,.7); padding: 10px 12px; border-radius: 6px; border-left: 6px solid #888; line-height: 1.5; white-space: pre-line; }
     #hud.ok { border-color: #0f0; }
     #hud.no { border-color: #f33; }
     #gest { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 14px 28px; font-size: 18px; border: 0; border-radius: 28px; background: #333; color: #eee; }
     #gest.on { background: #0a6; }
+
+    /* tryb oczek: canvas z oczami przykrywa wideo (wideo musi dalej grać, bo z niego liczymy detekcję) */
+    #eyes { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 5; background: #000; }
+    #mode { position: fixed; top: 12px; right: 12px; z-index: 10; width: 52px; height: 52px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); font-size: 24px; opacity: .6; }
+    body:not(.camera) #hud, body:not(.camera) #gest { display: none; }
+    body.camera #eyes { display: none; }
   </style>
 </head>
 <body>
@@ -21,8 +27,12 @@
   <canvas id="c"></canvas>
   <div id="hud">Inicjalizacja...</div>
   <button id="gest" disabled>Gesty: ładuję...</button>
+  <canvas id="eyes"></canvas>
+  <button id="mode" title="Przełącz widok">📷</button>
 
   <script type="module">
+    import { createEyes } from './eyes.js';
+
     // lokalne kopie (działa bez internetu); źródło: @mediapipe/tasks-vision@1.5.0
     const BASE = new URL('vendor/mediapipe', location.href).href;
     const FACE_MODEL = 'models/blaze_face_short_range.tflite';
@@ -30,6 +40,13 @@
     const MIN_GESTURE = 0.6;   // próg pewności gestu
     const NUM_HANDS = 1;       // więcej rąk = wolniej
     const SMOOTH = 0.35;       // wygładzanie X: 1 = brak, mniej = spokojniejsze serwo
+
+    // Kamera nie jest między oczkami, więc oczka patrzyłyby lekko obok osoby stojącej na wprost.
+    // Przesunięcie kamery względem środka między oczkami (telefon poziomo, patrząc na ekran):
+    // x > 0 = kamera po lewej, y > 0 = kamera wyżej. Przeliczamy cm na "szerokości twarzy",
+    // dzięki temu korekta działa z każdej odległości.
+    const CAMERA_OFFSET_CM = { x: 6.7, y: 0 };
+    const FACE_WIDTH_CM = 20;  // szerokość ramki twarzy w realu; za mała korekta -> zmniejsz
 
     const GESTURES = {
       Closed_Fist: 'Pięść ✊',
@@ -48,6 +65,31 @@
     const btn = document.getElementById('gest');
 
     function show(text, cls = '') { hud.textContent = text; hud.className = cls; }
+
+    // --- tryby: oczka (domyślnie) / podgląd kamery ---
+    const eyes = createEyes(document.getElementById('eyes'));
+    const modeBtn = document.getElementById('mode');
+    modeBtn.onclick = () => {
+      const camera = document.body.classList.toggle('camera');
+      eyes.setVisible(!camera);
+      modeBtn.textContent = camera ? '👀' : '📷';
+    };
+
+    // pierwsze dotknięcie: pełny ekran, poziomo, bez wygaszania (przeglądarka wymaga gestu użytkownika)
+    let wakeLock = null;
+    async function keepAwake() {
+      try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { console.warn('Wake Lock:', e); }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeLock) keepAwake(); });
+    // 'click', nie 'pointerdown': na dotyku przeglądarka uznaje gest dopiero po puszczeniu palca
+    addEventListener('click', async () => {
+      if (document.fullscreenElement) return;
+      keepAwake();
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+        await screen.orientation?.lock?.('landscape');
+      } catch (e) { console.warn('Pełny ekran / orientacja:', e); }
+    });
 
     // domyślnie CPU: na S10e (Exynos) szybsze od GPU dla obu modeli, zmierzone 2026-12-22
     // do testów wydajności: ?face=GPU&gest=GPU w adresie strony
@@ -183,6 +225,15 @@
           // X w lustrze: 0 = lewa strona, 0.5 = środek, 1 = prawa strona
           const x = 1 - (b.originX + b.width / 2) / canvas.width;
           smoothX = smoothX === null ? x : smoothX + SMOOTH * (x - smoothX);
+          // oczka: pozycja względem środka między oczkami, nie względem kamery
+          // (Y: 0 = góra, 1 = dół; bez dodatkowego wygładzania, oczka wygładzają ruch same)
+          const cmToPx = b.width / FACE_WIDTH_CM;
+          eyes.setFace(
+            smoothX, (b.originY + b.height / 2) / canvas.height,
+            // gdzie w kadrze jest twarz osoby stojącej na wprost oczek
+            0.5 + CAMERA_OFFSET_CM.x * cmToPx / canvas.width,
+            0.5 + CAMERA_OFFSET_CM.y * cmToPx / canvas.height
+          );
 
           // <- tu później wyślesz smoothX do serwa
           lines.push(`TWARZ ${Math.round(f.categories[0].score * 100)}% | X: ${smoothX.toFixed(2)}`);
