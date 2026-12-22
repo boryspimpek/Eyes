@@ -62,6 +62,12 @@ try {
 } finally { Pop-Location }
 Invoke-Phone "rm -rf ~/$Dir.old; if [ -e ~/$Dir ]; then mv ~/$Dir ~/$Dir.old; fi; mv ~/$Dir.new ~/$Dir && rm -rf ~/$Dir.old"
 
+# --- skrót na pulpit (Termux:Widget czyta ~/.shortcuts) ---
+Invoke-Phone "mkdir -p ~/.shortcuts"
+& scp -P 8022 @opts -o BatchMode=yes -q "$PSScriptRoot\shortcuts\Oczka" "${PhoneHost}:.shortcuts/Oczka"
+if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Kopiowanie skrótu nie powiodło się.' }
+Invoke-Phone "sed -i 's/\r$//' ~/.shortcuts/Oczka && chmod +x ~/.shortcuts/Oczka"
+
 # --- restart serwera (^python: pasuje tylko do serwera, nie do powłoki ssh, która też ma dev_server.py w poleceniu) ---
 Write-Host 'Restartuję serwer na telefonie...' -ForegroundColor Cyan
 Invoke-Phone "pkill -f '^python dev_server.py' ; sleep 0.3; termux-wake-lock 2>/dev/null; cd ~/$Dir || exit 1; nohup python dev_server.py $Port > ~/$Dir-server.log 2>&1 < /dev/null & sleep 1; pgrep -f '^python dev_server.py' > /dev/null || { cat ~/$Dir-server.log; exit 1; }"

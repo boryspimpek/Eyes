@@ -1,0 +1,10 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Skrót na pulpit telefonu (Termux:Widget). deploy.ps1 wgrywa go do ~/.shortcuts.
+# Uruchamia serwer, jeśli jeszcze nie działa, i otwiera oczka w Chrome.
+cd ~/Eyes || exit 1
+if ! pgrep -f '^python dev_server.py' > /dev/null; then
+  termux-wake-lock
+  nohup python dev_server.py 8000 > ~/Eyes-server.log 2>&1 < /dev/null &
+  sleep 1
+fi
+termux-open-url http://localhost:8000

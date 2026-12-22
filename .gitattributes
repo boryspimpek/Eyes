@@ -2,3 +2,4 @@
 *.wasm binary
 *.task binary
 *.tflite binary
+shortcuts/* text eol=lf
