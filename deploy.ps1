@@ -17,11 +17,12 @@ $Marker = '.deployed-by-script'
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { $adb = 'adb' }
 $key = "$env:USERPROFILE\.ssh\termux_eyes"
+$PhoneHost = '127.0.0.1'   # nie "localhost": Windows próbuje najpierw IPv6, a tunel adb słucha tylko na IPv4
 $opts = @('-i', $key, '-o', 'HostKeyAlias=termux-eyes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=5')
 
 function Stop-Deploy($msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 function Invoke-Phone($cmd) {
-    & ssh -p 8022 @opts -o BatchMode=yes localhost $cmd
+    & ssh -p 8022 @opts -o BatchMode=yes $PhoneHost $cmd
     if ($LASTEXITCODE -ne 0) { Stop-Deploy "Polecenie na telefonie nie powiodło się: $cmd" }
 }
 
@@ -37,7 +38,7 @@ if ($Setup) {
     }
     $pub = (Get-Content "$key.pub" -Raw).Trim()
     Write-Host 'Podaj hasło z Termux (ustawione przez: passwd)' -ForegroundColor Cyan
-    & ssh -p 8022 @opts localhost "mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF '$pub' ~/.ssh/authorized_keys 2>/dev/null || echo '$pub' >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys"
+    & ssh -p 8022 @opts $PhoneHost "mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF '$pub' ~/.ssh/authorized_keys 2>/dev/null || echo '$pub' >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys"
     if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Nie udało się wgrać klucza. Czy w Termux działa sshd i ustawiono hasło (passwd)?' }
     Write-Host 'Klucz wgrany. Teraz wystarczy: .\deploy.ps1' -ForegroundColor Green
     exit 0
@@ -45,7 +46,7 @@ if ($Setup) {
 
 # --- czy da się połączyć ---
 if (-not (Test-Path $key)) { Stop-Deploy 'Brak klucza: uruchom najpierw .\deploy.ps1 -Setup' }
-& ssh -p 8022 @opts -o BatchMode=yes localhost exit 2>$null
+& ssh -p 8022 @opts -o BatchMode=yes $PhoneHost exit 2>$null
 if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Brak połączenia z Termux. Otwórz Termux i wpisz: sshd   (jeśli to pierwszy raz: .\deploy.ps1 -Setup)' }
 
 # --- nie nadpisuj cudzego folderu ---
@@ -56,14 +57,14 @@ Write-Host 'Wgrywam pliki...' -ForegroundColor Cyan
 Invoke-Phone "rm -rf ~/$Dir.new && mkdir -p ~/$Dir.new && touch ~/$Dir.new/$Marker"
 Push-Location $PSScriptRoot
 try {
-    & scp -P 8022 @opts -o BatchMode=yes -q -r @Files "localhost:$Dir.new/"
+    & scp -P 8022 @opts -o BatchMode=yes -q -r @Files "${PhoneHost}:$Dir.new/"
     if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Kopiowanie nie powiodło się.' }
 } finally { Pop-Location }
 Invoke-Phone "rm -rf ~/$Dir.old; if [ -e ~/$Dir ]; then mv ~/$Dir ~/$Dir.old; fi; mv ~/$Dir.new ~/$Dir && rm -rf ~/$Dir.old"
 
-# --- restart serwera ([d] żeby pkill nie zabił własnej sesji) ---
+# --- restart serwera (^python: pasuje tylko do serwera, nie do powłoki ssh, która też ma dev_server.py w poleceniu) ---
 Write-Host 'Restartuję serwer na telefonie...' -ForegroundColor Cyan
-Invoke-Phone "pkill -f '[d]ev_server.py' ; sleep 0.3; termux-wake-lock 2>/dev/null; cd ~/$Dir && nohup python dev_server.py $Port > ~/$Dir-server.log 2>&1 < /dev/null & sleep 1; pgrep -f '[d]ev_server.py' > /dev/null || { cat ~/$Dir-server.log; exit 1; }"
+Invoke-Phone "pkill -f '^python dev_server.py' ; sleep 0.3; termux-wake-lock 2>/dev/null; cd ~/$Dir || exit 1; nohup python dev_server.py $Port > ~/$Dir-server.log 2>&1 < /dev/null & sleep 1; pgrep -f '^python dev_server.py' > /dev/null || { cat ~/$Dir-server.log; exit 1; }"
 
 & $adb shell am start -a android.intent.action.VIEW -d "http://localhost:$Port" com.android.chrome | Out-Null
 Write-Host "Gotowe: serwer działa na telefonie, http://localhost:$Port (można odłączyć kabel)" -ForegroundColor Green
