@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Detekcja twarzy i gestów pod serwo</title>
+  <link rel="icon" href="data:," />
+  <style>
+    body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
+    /* scaleX(-1) = lustro, jak w aparacie do selfie; wideo i ramka odbijane razem */
+    video, canvas { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; transform: scaleX(-1); }
+    #hud { position: fixed; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,.7); padding: 10px 12px; border-radius: 6px; border-left: 6px solid #888; line-height: 1.5; white-space: pre-line; }
+    #hud.ok { border-color: #0f0; }
+    #hud.no { border-color: #f33; }
+    #gest { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 14px 28px; font-size: 18px; border: 0; border-radius: 28px; background: #333; color: #eee; }
+    #gest.on { background: #0a6; }
+  </style>
+</head>
+<body>
+  <video id="v" autoplay playsinline muted></video>
+  <canvas id="c"></canvas>
+  <div id="hud">Inicjalizacja...</div>
+  <button id="gest" disabled>Gesty: ładuję...</button>
+
+  <script type="module">
+    // lokalne kopie (działa bez internetu); źródło: @mediapipe/tasks-vision@1.5.0
+    const BASE = new URL('vendor/mediapipe', location.href).href;
+    const FACE_MODEL = 'models/blaze_face_short_range.tflite';
+    const MIN_SCORE = 0.6;     // próg pewności twarzy: wyżej = mniej fałszywych trafień
+    const MIN_GESTURE = 0.6;   // próg pewności gestu
+    const NUM_HANDS = 1;       // więcej rąk = wolniej
+    const SMOOTH = 0.35;       // wygładzanie X: 1 = brak, mniej = spokojniejsze serwo
+
+    const GESTURES = {
+      Closed_Fist: 'Pięść ✊',
+      Open_Palm: 'Otwarta dłoń ✋',
+      Pointing_Up: 'Palec w górę ☝️',
+      Thumb_Up: 'Kciuk w górę 👍',
+      Thumb_Down: 'Kciuk w dół 👎',
+      Victory: 'Victoria ✌️',
+      ILoveYou: 'Rock 🤟'
+    };
+
+    const video = document.getElementById('v');
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const btn = document.getElementById('gest');
+
+    function show(text, cls = '') { hud.textContent = text; hud.className = cls; }
+
+    // domyślnie CPU: na S10e (Exynos) szybsze od GPU dla obu modeli, zmierzone 2026-12-22
+    // do testów wydajności: ?face=GPU&gest=GPU w adresie strony
+    const params = new URLSearchParams(location.search);
+
+    // tworzy zadanie MediaPipe na GPU, a jak się nie da, to na CPU
+    async function createTask(Task, files, options, prefer = 'GPU') {
+      const make = delegate => Task.createFromOptions(files, {
+        ...options,
+        baseOptions: { ...options.baseOptions, delegate },
+        runningMode: 'VIDEO'
+      });
+      if (prefer === 'CPU') return { task: await make('CPU'), delegate: 'CPU' };
+      try { return { task: await make('GPU'), delegate: 'GPU' }; }
+      catch (e) {
+        console.warn('GPU nie działa, przechodzę na CPU', e);
+        return { task: await make('CPU'), delegate: 'CPU' };
+      }
+    }
+
+    // średnia krocząca czasu w ms, żeby liczby w HUD nie skakały
+    const avg = (old, val) => old === null ? val : old + 0.1 * (val - old);
+
+    async function start() {
+      if (!navigator.mediaDevices) throw new Error('brak dostępu do kamery: otwórz stronę przez http://localhost albo https');
+
+      show('Uruchamiam kamerę...');
+      video.srcObject = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      await video.play();
+
+      show('Ładuję modele...');
+      const mp = await import(`${BASE}/vision_bundle.mjs`);
+      const files = await mp.FilesetResolver.forVisionTasks(`${BASE}/wasm`);
+
+      // gesty liczą się w osobnym wątku (gesture_worker.js), równolegle z twarzą;
+      // twarz działa od razu, nawet gdyby gesty się nie załadowały
+      const gest = { ready: false, on: true, busy: false, delegate: '', connections: [], hands: null, ms: null, count: 0, rate: 0 };
+      const worker = new Worker('gesture_worker.js');
+      worker.postMessage({ type: 'init', delegate: params.get('gest') ?? 'CPU', numHands: NUM_HANDS });
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'ready') {
+          Object.assign(gest, { ready: true, delegate: data.delegate, connections: data.connections });
+          btn.disabled = false;
+          updateButton();
+        } else if (data.type === 'result') {
+          gest.busy = false;
+          gest.count++;
+          gest.ms = avg(gest.ms, data.ms);
+          if (gest.on) gest.hands = data;
+        } else if (data.type === 'error') {
+          gest.busy = false;
+          console.error('Gesty:', data.message);
+          if (data.fatal) btn.textContent = 'Gesty: błąd';
+        }
+      };
+
+      function updateButton() {
+        btn.textContent = gest.on ? 'Gesty: WŁ' : 'Gesty: WYŁ';
+        btn.className = gest.on ? 'on' : '';
+      }
+      btn.onclick = () => { gest.on = !gest.on; gest.hands = null; updateButton(); };
+
+      // wysyła klatkę do workera, ale tylko gdy skończył poprzednią (bez kolejki = bez opóźnień)
+      function sendFrame(time) {
+        if (!gest.ready || !gest.on || gest.busy) return;
+        gest.busy = true;
+        createImageBitmap(video)
+          .then(frame => worker.postMessage({ type: 'frame', frame, time }, [frame]))
+          .catch(() => { gest.busy = false; });
+      }
+
+      const face = await createTask(mp.FaceDetector, files, {
+        baseOptions: { modelAssetPath: FACE_MODEL },
+        minDetectionConfidence: MIN_SCORE
+      }, params.get('face') ?? 'CPU');
+
+      let lastVideoTime = -1, smoothX = null;
+      let lastTime = performance.now(), count = 0, rate = 0;
+      let faceMs = null;
+
+      function loop() {
+        requestAnimationFrame(loop);
+        if (video.readyState < 2 || video.currentTime === lastVideoTime) return; // tylko nowe klatki
+        lastVideoTime = video.currentTime;
+
+        if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        }
+
+        const now = performance.now();
+        sendFrame(now);
+
+        let faces;
+        try {
+          faces = face.task.detectForVideo(video, now).detections;
+          faceMs = avg(faceMs, performance.now() - now);
+        } catch (e) { show('Błąd detekcji: ' + String(e.message).split('\n')[0], 'no'); return; }
+
+        count++;
+        if (now - lastTime >= 1000) {
+          rate = Math.round(count * 1000 / (now - lastTime));
+          gest.rate = Math.round(gest.count * 1000 / (now - lastTime));
+          count = 0; gest.count = 0; lastTime = now;
+        }
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const lines = [];
+
+        // --- twarz ---
+        if (!faces.length) {
+          smoothX = null;
+          lines.push('BRAK TWARZY');
+        } else {
+          // największa twarz = najbliższa osoba
+          const f = faces.reduce((a, b) => b.boundingBox.width > a.boundingBox.width ? b : a);
+          const b = f.boundingBox;
+
+          ctx.strokeStyle = '#0f0'; ctx.lineWidth = 4;
+          ctx.strokeRect(b.originX, b.originY, b.width, b.height);
+
+          // oczy, nos, usta, okolice uszu
+          ctx.fillStyle = '#ff0';
+          for (const k of f.keypoints) {
+            ctx.beginPath();
+            ctx.arc(k.x * canvas.width, k.y * canvas.height, 5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // X w lustrze: 0 = lewa strona, 0.5 = środek, 1 = prawa strona
+          const x = 1 - (b.originX + b.width / 2) / canvas.width;
+          smoothX = smoothX === null ? x : smoothX + SMOOTH * (x - smoothX);
+
+          // <- tu później wyślesz smoothX do serwa
+          lines.push(`TWARZ ${Math.round(f.categories[0].score * 100)}% | X: ${smoothX.toFixed(2)}`);
+        }
+
+        // --- gesty ---
+        let currentGesture = null;   // <- nazwa gestu (np. 'Thumb_Up') do sterowania
+        const hands = gest.hands;    // ostatni wynik z workera (może być o klatkę-dwie starszy)
+        if (hands) {
+          for (const points of hands.landmarks) drawHand(points, gest.connections);
+
+          const g = hands.gestures[0]?.[0];
+          if (g && g.categoryName !== 'None' && g.score >= MIN_GESTURE) {
+            currentGesture = g.categoryName;
+            // strona ręki osoby przed kamerą (sprawdzone na telefonie), niezależnie od lustra na ekranie
+            const side = hands.handedness[0]?.[0]?.categoryName === 'Left' ? 'lewa' : 'prawa';
+            lines.push(`GEST: ${GESTURES[g.categoryName] ?? g.categoryName} ${Math.round(g.score * 100)}% (${side})`);
+          } else {
+            lines.push(hands.landmarks.length ? 'GEST: dłoń, brak gestu' : 'GEST: brak dłoni');
+          }
+        }
+
+        const perf = [`${rate} kl/s`, `twarz ${faceMs.toFixed(0)} ms (${face.delegate})`];
+        if (gest.on && gest.ms !== null) perf.push(`gesty ${gest.rate}/s ${gest.ms.toFixed(0)} ms (${gest.delegate})`);
+        lines.push(perf.join(' | '));
+
+        show(lines.join('\n'), faces.length ? 'ok' : 'no');
+      }
+
+      function drawHand(points, connections) {
+        const w = canvas.width, h = canvas.height;
+        ctx.strokeStyle = '#0cf'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (const { start, end } of connections) {
+          ctx.moveTo(points[start].x * w, points[start].y * h);
+          ctx.lineTo(points[end].x * w, points[end].y * h);
+        }
+        ctx.stroke();
+        ctx.fillStyle = '#f0c';
+        for (const p of points) {
+          ctx.beginPath();
+          ctx.arc(p.x * w, p.y * h, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    start().catch(err => { console.error(err); show('Błąd: ' + String(err.message || err).split('\n')[0], 'no'); });
+  </script>
+</body>
+</html>
