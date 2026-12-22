@@ -11,7 +11,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'   # błędy ssh/scp sprawdzamy przez $LASTEXITCODE
 
-$Files = @('index.html', 'gesture_worker.js', 'eyes.js','dev_server.py', 'vendor', 'models')
+$Files = @('index.html', 'gesture_worker.js', 'eyes.js', 'eye_styles.js', 'dev_server.py', 'vendor', 'models')
 $Marker = '.deployed-by-script'
 
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"

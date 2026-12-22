@@ -16,7 +16,7 @@
     #gest.on { background: #0a6; }
 
     /* tryb oczek: canvas z oczami przykrywa wideo (wideo musi dalej grać, bo z niego liczymy detekcję) */
-    #eyes { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 5; background: #000; }
+    #eyes { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 5; background: radial-gradient(ellipse at 50% 50%, #34495e 0%, #25364a 50%, #0e1621 100%); }
     #mode { position: fixed; top: 12px; right: 12px; z-index: 10; width: 52px; height: 52px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); font-size: 24px; opacity: .6; }
     body:not(.camera) #hud, body:not(.camera) #gest { display: none; }
     body.camera #eyes { display: none; }
@@ -141,7 +141,7 @@
           gest.busy = false;
           gest.count++;
           gest.ms = avg(gest.ms, data.ms);
-          if (gest.on) gest.hands = data;
+          if (gest.on) { gest.hands = data; checkStyleGesture(data); }
         } else if (data.type === 'error') {
           gest.busy = false;
           console.error('Gesty:', data.message);
@@ -154,6 +154,21 @@
         btn.className = gest.on ? 'on' : '';
       }
       btn.onclick = () => { gest.on = !gest.on; gest.hands = null; updateButton(); };
+
+      // ✌️ przytrzymane chwilę = następny styl oczu; jedno pokazanie = jedno przełączenie
+      const STYLE_GESTURE = 'Victory', HOLD_MS = 400, RELEASE_MS = 600;
+      let vSince = null, vLast = 0, vFired = false;
+      function checkStyleGesture(r) {
+        const now = performance.now();
+        const g = r.gestures[0]?.[0];
+        if (g?.categoryName === STYLE_GESTURE && g.score >= MIN_GESTURE) {
+          vLast = now;
+          vSince ??= now;
+          if (!vFired && now - vSince >= HOLD_MS) { vFired = true; eyes.nextStyle(); }
+        } else if (now - vLast > RELEASE_MS) {
+          vSince = null; vFired = false;   // gest zniknął na dobre: można pokazać znowu
+        }
+      }
 
       // wysyła klatkę do workera, ale tylko gdy skończył poprzednią (bez kolejki = bez opóźnień)
       function sendFrame(time) {
@@ -232,7 +247,8 @@
             smoothX, (b.originY + b.height / 2) / canvas.height,
             // gdzie w kadrze jest twarz osoby stojącej na wprost oczek
             0.5 + CAMERA_OFFSET_CM.x * cmToPx / canvas.width,
-            0.5 + CAMERA_OFFSET_CM.y * cmToPx / canvas.height
+            0.5 + CAMERA_OFFSET_CM.y * cmToPx / canvas.height,
+            b.width / canvas.width   // wielkość twarzy: im bliżej, tym bardziej oczy zbiegają się
           );
 
           // <- tu później wyślesz smoothX do serwa
