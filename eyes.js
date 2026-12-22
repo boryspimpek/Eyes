@@ -5,7 +5,7 @@
 import { STYLES } from './eye_styles.js';
 
 const EDGE = 0.15;          // twarz tak blisko krawędzi obrazu = oczy w skrajnym położeniu (mniej = spokojniej)
-const FOLLOW = 12;          // szybkość podążania źrenic (więcej = szybciej)
+const FOLLOW = 30;          // szybkość podążania źrenic (więcej = szybciej)
 const BLINK_MS = 160;       // czas mrugnięcia
 const IDLE_AFTER_MS = 2500; // po takim czasie bez twarzy oczy zaczynają się rozglądać
 const CROSS_EYE = 0.9;      // jak mocno oczy zbiegają się, gdy twarz jest blisko (0 = wcale)
