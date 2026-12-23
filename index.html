@@ -45,7 +45,8 @@
     // Przesunięcie kamery względem środka między oczkami (telefon poziomo, patrząc na ekran):
     // x > 0 = kamera po lewej, y > 0 = kamera wyżej. Przeliczamy cm na "szerokości twarzy",
     // dzięki temu korekta działa z każdej odległości.
-    const CAMERA_OFFSET_CM = { x: 6.7, y: 0 };
+    // Kamera na środku ekranu = { x: 0, y: 0 }. Samsung S10e (kamera z boku): { x: 6.7, y: 0 }.
+    const CAMERA_OFFSET_CM = { x: 0, y: 0 };
     const FACE_WIDTH_CM = 20;  // szerokość ramki twarzy w realu; za mała korekta -> zmniejsz
 
     const GESTURES = {

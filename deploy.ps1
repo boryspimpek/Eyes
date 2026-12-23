@@ -18,8 +18,6 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { $adb = 'adb' }
 $key = "$env:USERPROFILE\.ssh\termux_eyes"
 $PhoneHost = '127.0.0.1'   # nie "localhost": Windows próbuje najpierw IPv6, a tunel adb słucha tylko na IPv4
-$opts = @('-i', $key, '-o', 'HostKeyAlias=termux-eyes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=5')
-
 function Stop-Deploy($msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 function Invoke-Phone($cmd) {
     & ssh -p 8022 @opts -o BatchMode=yes $PhoneHost $cmd
@@ -29,6 +27,10 @@ function Invoke-Phone($cmd) {
 # --- telefon i tunel USB ---
 if (-not (& $adb devices | Select-String "`tdevice$")) { Stop-Deploy 'Brak telefonu: podłącz USB i włącz Debugowanie USB.' }
 & $adb forward tcp:8022 tcp:8022 | Out-Null
+# Każdy telefon ma własny klucz hosta, więc zapisujemy go pod nazwą z numerem seryjnym:
+# inny telefon na tym samym tunelu nie wywoła błędu „Host key ... has changed”.
+$serial = (& $adb get-serialno).Trim()
+$opts = @('-i', $key, '-o', "HostKeyAlias=termux-eyes-$serial", '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=5')
 
 # --- jednorazowa konfiguracja klucza ---
 if ($Setup) {
