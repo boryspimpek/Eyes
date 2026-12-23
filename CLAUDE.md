@@ -44,6 +44,8 @@ zwykłe moduły ES, edytujesz plik i odświeżasz stronę.
 - Tablet leży płasko (pochylenie < 20°) przez 2 s: oczy zasypiają (zamknięte, wolny oddech, „Z z z”), kamera
   i wykrywanie stoją. Podniesiony (> 30°) budzi się po 0,3 s, mrugając dwa razy. Stałe `SLEEP_*`/`WAKE_*`
   w `index.html`. Na Lenovo Chrome podaje `e.acceleration` jako 0, 0, 0: liczymy z `accelerationIncludingGravity`.
+- 🎯: ustawianie oczek „na wprost”, gdy kamera jest w rogu telefonu. Stanąć na wprost środka ekranu
+  i nacisnąć „Ustaw na wprost”; strzałka = w którą stronę oczka mają spojrzeć bardziej, 0 = wyzeruj.
 - Nikogo nie widać przez 2,5 s: oczy rozglądają się i robią się znudzone (automatycznie).
 - Ktoś się pojawia po przerwie: zaskoczenie (duże źrenice, uniesione brwi).
 - Podgląd nastroju na sztywno: `?mood=bored|angry|scared|confused` w adresie albo w konsoli
@@ -87,7 +89,9 @@ do tego połowa przejścia między nastrojami, mrugnięcie i patrzenie w skrajne
 - `createEyes(canvas)` zwraca `setFace`, `nextStyle`, `nextMood`, `dizzy`, `setAsleep`, `setMood`, `setVisible`.
 - Sen to nastrój `sleep` z `MOODS` (podgląd: `?mood=sleep`); styl może podać kolor „Z z z” w polu `zzz`.
 - `setFace(x, y, nx, ny, size)`: pozycja twarzy w kadrze, punkt „na wprost oczek” (kamera nie jest
-  między oczami: `CAMERA_OFFSET_CM` w `index.html`) i wielkość twarzy (bliżej = oczy zbiegają się).
+  między oczami) i wielkość twarzy (bliżej = oczy zbiegają się). Przesunięcie kamery w cm ustawia się na
+  ekranie przyciskiem 🎯 („Ustaw na wprost” liczy je z położenia twarzy, strzałki po 0,5 cm); zapisane
+  w `localStorage` (`eyesCameraOffset`), więc każde urządzenie ma swoje. Domyślnie 0 = kamera na środku.
 - Nastrój docelowy: `setMood` (podgląd) > nuda bez twarzy > nastrój z pięści (`FACE_MOODS`).
 - Stałe do strojenia na górze pliku: szybkość podążania, czas mrugnięcia, czas do nudy, tempo
   zmiany nastroju, drżenie w strachu.

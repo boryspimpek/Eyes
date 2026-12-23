@@ -18,6 +18,14 @@
     /* tryb oczek: canvas z oczami przykrywa wideo (wideo musi dalej grać, bo z niego liczymy detekcję) */
     #eyes { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 5; background: radial-gradient(ellipse at 50% 50%, #34495e 0%, #25364a 50%, #0e1621 100%); }
     #mode { position: fixed; top: 12px; right: 12px; z-index: 10; width: 52px; height: 52px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); font-size: 24px; opacity: .6; }
+    /* ustawianie „na wprost” (🎯): kamera w rogu telefonu */
+    #aim { position: fixed; top: 12px; right: 72px; z-index: 10; width: 52px; height: 52px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); font-size: 24px; opacity: .6; }
+    #aim.on { opacity: 1; background: rgba(0,170,110,.5); }
+    #aimPanel { position: fixed; bottom: 12px; right: 12px; z-index: 10; display: none; grid-template-columns: auto repeat(5, 40px) auto; align-items: center; gap: 5px; padding: 6px; border-radius: 12px; background: rgba(0,0,0,.55); color: #eee; font: 14px sans-serif; text-align: center; }
+    #aimPanel.on { display: grid; }
+    #aimPanel button { height: 34px; border: 0; border-radius: 10px; background: rgba(255,255,255,.16); color: #fff; font-size: 22px; }
+    #aimPanel button.wide { font-size: 14px; padding: 0 10px; }
+    #aimPanel .info { min-width: 120px; line-height: 1.25; font-size: 11px; white-space: pre-line; text-align: left; }
     body:not(.camera) #hud, body:not(.camera) #gest { display: none; }
     body.camera #eyes { display: none; }
   </style>
@@ -29,6 +37,12 @@
   <button id="gest" disabled>Gesty: ładuję...</button>
   <canvas id="eyes"></canvas>
   <button id="mode" title="Przełącz widok">📷</button>
+  <button id="aim" title="Ustaw oczka na wprost">🎯</button>
+  <div id="aimPanel">
+    <button class="wide" id="aimNow">Ustaw na wprost</button>
+    <button data-dx="1" data-dy="0">◀</button><button data-dx="0" data-dy="1">▲</button><button data-dx="0" data-dy="-1">▼</button><button data-dx="-1" data-dy="0">▶</button><button id="aimZero" title="Wyzeruj">0</button>
+    <div class="info" id="aimInfo"></div>
+  </div>
 
   <script type="module">
     import { createEyes } from './eyes.js';
@@ -41,12 +55,12 @@
     const MIN_GESTURE = 0.6;   // próg pewności gestu
     const NUM_HANDS = 1;       // więcej rąk = wolniej
 
-    // Kamera nie jest między oczkami, więc oczka patrzyłyby lekko obok osoby stojącej na wprost.
-    // Przesunięcie kamery względem środka między oczkami (telefon poziomo, patrząc na ekran):
-    // x > 0 = kamera po lewej, y > 0 = kamera wyżej. Przeliczamy cm na "szerokości twarzy",
-    // dzięki temu korekta działa z każdej odległości.
-    // Kamera na środku ekranu = { x: 0, y: 0 }. Samsung S10e (kamera z boku): { x: 6.7, y: 0 }.
-    const CAMERA_OFFSET_CM = { x: 0, y: 0 };
+    // Kamera zwykle nie jest między oczkami (w telefonie jest w rogu), więc oczka patrzyłyby obok
+    // osoby stojącej na wprost ekranu. Przesunięcie kamery względem środka między oczkami
+    // (patrząc na ekran): x > 0 = kamera po lewej, y > 0 = kamera wyżej. Ustawia się je przyciskiem 🎯
+    // („Ustaw na wprost” + strzałki) i każde urządzenie pamięta swoje (localStorage).
+    // W cm, a nie w pikselach: przeliczamy przez szerokość twarzy, więc działa z każdej odległości.
+    const AIM_STEP_CM = 0.5;   // o tyle przesuwa jedno stuknięcie strzałki
     const FACE_WIDTH_CM = 20;  // szerokość ramki twarzy w realu; za mała korekta -> zmniejsz
 
     const GESTURES = {
@@ -74,6 +88,40 @@
       const camera = document.body.classList.toggle('camera');
       eyes.setVisible(!camera);
       modeBtn.textContent = camera ? '👀' : '📷';
+    };
+
+    // --- ustawianie „na wprost” (🎯) ---
+    const cameraOffset = { x: 0, y: 0, ...JSON.parse(localStorage.getItem('eyesCameraOffset') || '{}') };
+    let aimSamples = [];   // przesunięcia wyliczane z twarzy w ostatnich klatkach: { t, x, y }
+    const aimBtn = document.getElementById('aim'), aimPanel = document.getElementById('aimPanel');
+    const aimInfo = document.getElementById('aimInfo');
+    function showAim(msg = '') {
+      aimInfo.textContent = `bok ${cameraOffset.x.toFixed(1)} cm, pion ${cameraOffset.y.toFixed(1)} cm` + (msg ? `\n${msg}` : '');
+    }
+    function saveAim(msg) {
+      cameraOffset.x = Math.round(cameraOffset.x * 10) / 10;
+      cameraOffset.y = Math.round(cameraOffset.y * 10) / 10;
+      localStorage.setItem('eyesCameraOffset', JSON.stringify(cameraOffset));
+      showAim(msg);
+    }
+    aimBtn.onclick = () => { aimBtn.classList.toggle('on', aimPanel.classList.toggle('on')); showAim('stań na wprost ekranu'); };
+    // strzałka = w którą stronę mają spojrzeć oczka, gdy stoisz na wprost
+    for (const b of aimPanel.querySelectorAll('[data-dx]')) {
+      b.onclick = () => {
+        cameraOffset.x += +b.dataset.dx * AIM_STEP_CM;
+        cameraOffset.y += +b.dataset.dy * AIM_STEP_CM;
+        saveAim();
+      };
+    }
+    document.getElementById('aimZero').onclick = () => { cameraOffset.x = cameraOffset.y = 0; saveAim('wyzerowane'); };
+    // średnia z ostatnich 0,7 s, żeby jedno drgnięcie wykrywania nie przestawiło oczek
+    document.getElementById('aimNow').onclick = () => {
+      const now = performance.now();
+      const recent = aimSamples.filter(s => now - s.t < 700);
+      if (recent.length < 3) { showAim('nie widzę twarzy'); return; }
+      cameraOffset.x = recent.reduce((a, s) => a + s.x, 0) / recent.length;
+      cameraOffset.y = recent.reduce((a, s) => a + s.y, 0) / recent.length;
+      saveAim('ustawione: patrzą na Ciebie');
     };
 
     // potrząśnięcie urządzeniem, zależnie od kierunku względem ekranu (czułość: stałe w shake.js)
@@ -304,14 +352,18 @@
           const x = 1 - (b.originX + b.width / 2) / canvas.width;
           // oczka: pozycja względem środka między oczkami, nie względem kamery
           // (Y: 0 = góra, 1 = dół; bez dodatkowego wygładzania, oczka wygładzają ruch same)
+          const y = (b.originY + b.height / 2) / canvas.height;
           const cmToPx = b.width / FACE_WIDTH_CM;
           eyes.setFace(
-            x, (b.originY + b.height / 2) / canvas.height,
+            x, y,
             // gdzie w kadrze jest twarz osoby stojącej na wprost oczek
-            0.5 + CAMERA_OFFSET_CM.x * cmToPx / canvas.width,
-            0.5 + CAMERA_OFFSET_CM.y * cmToPx / canvas.height,
+            0.5 + cameraOffset.x * cmToPx / canvas.width,
+            0.5 + cameraOffset.y * cmToPx / canvas.height,
             b.width / canvas.width   // wielkość twarzy: im bliżej, tym bardziej oczy zbiegają się
           );
+          // dla „Ustaw na wprost”: jakie przesunięcie kamery dałoby, że ta twarz jest na wprost
+          aimSamples.push({ t: now, x: (x - 0.5) * canvas.width / cmToPx, y: (y - 0.5) * canvas.height / cmToPx });
+          if (aimSamples.length > 60) aimSamples.shift();
 
           lines.push(`TWARZ ${Math.round(f.categories[0].score * 100)}% | X: ${x.toFixed(2)}`);
         }

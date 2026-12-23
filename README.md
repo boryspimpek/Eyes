@@ -32,6 +32,7 @@ runs offline in Chrome on an Android phone held in landscape.
 | Shake up and down | Next style |
 | Lay the device flat for 2 s | The eyes fall asleep and the camera turns off; pick it up to wake them |
 | 📷 button | Show the camera preview |
+| 🎯 button | Make the eyes look straight at you when the camera is off-centre (calibrate + arrows) |
 
 **URL parameters**
 
@@ -85,9 +86,9 @@ starts the server and opens the eyes from the home screen.
 | `models/`, `vendor/mediapipe/` | MediaPipe models and a local copy of `@mediapipe/tasks-vision` 1.5.0 |
 
 **Camera position.** If the camera sits to one side of the eyes, the eyes would otherwise look
-past a person who stands straight in front of them. Set `CAMERA_OFFSET_CM` in `index.html` to
-the camera's distance from the point between the eyes: `{ x: 0, y: 0 }` for a camera in the
-centre.
+past a person who stands straight in front of them. Tap 🎯, stand in front of the middle of the
+screen and tap "Ustaw na wprost" (set straight ahead). The arrows fine-tune it in 0.5 cm steps.
+Each device remembers its own setting; the default is a camera in the centre.
 
 Code comments and interface text are in Polish.
 
