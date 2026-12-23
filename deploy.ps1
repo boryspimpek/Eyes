@@ -1,17 +1,16 @@
-﻿# Wgrywa projekt do Termux przez USB i uruchamia tam serwer.
+﻿# Wgrywa projekt do Termux przez USB. Serwera nie uruchamia: oczka startuje skrót „Oczka” na telefonie.
 #
 #   .\deploy.ps1 -Setup     jednorazowo: klucz SSH (raz poda hasło z Termux)
-#   .\deploy.ps1            wgraj pliki, zrestartuj serwer, otwórz stronę
+#   .\deploy.ps1            zatrzymaj stary serwer i wgraj pliki
 #
 # W Termux musi działać sshd (wpisz: sshd).
 param(
     [switch]$Setup,
-    [int]$Port = 8000,          # port serwera na telefonie
     [string]$Dir = 'Eyes'       # folder w katalogu domowym Termux
 )
 $ErrorActionPreference = 'Continue'   # błędy ssh/scp sprawdzamy przez $LASTEXITCODE
 
-$Files = @('index.html', 'gesture_worker.js', 'eyes.js', 'eye_styles.js', 'dev_server.py', 'vendor', 'models')
+$Files = @('index.html', 'gesture_worker.js', 'eyes.js', 'eye_styles.js', 'shake.js', 'dev_server.py', 'vendor', 'models')
 $Marker = '.deployed-by-script'
 
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
@@ -54,6 +53,10 @@ if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Brak połączenia z Termux. Otwórz Term
 # --- nie nadpisuj cudzego folderu ---
 Invoke-Phone "[ ! -e ~/$Dir ] || [ -e ~/$Dir/$Marker ] || { echo 'Folder ~/$Dir istnieje i nie pochodzi z deploy.ps1 - zmień nazwę lub użyj -Dir'; exit 1; }"
 
+# --- stary serwer stop: po podmianie folderu serwowałby usunięty katalog ---
+# (^python: pasuje tylko do serwera, nie do powłoki ssh, która też ma dev_server.py w poleceniu)
+Invoke-Phone "pkill -f '^python dev_server.py'; true"
+
 # --- wgranie do folderu tymczasowego, potem podmiana ---
 Write-Host 'Wgrywam pliki...' -ForegroundColor Cyan
 Invoke-Phone "rm -rf ~/$Dir.new && mkdir -p ~/$Dir.new && touch ~/$Dir.new/$Marker"
@@ -70,9 +73,4 @@ Invoke-Phone "mkdir -p ~/.shortcuts"
 if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Kopiowanie skrótu nie powiodło się.' }
 Invoke-Phone "sed -i 's/\r$//' ~/.shortcuts/Oczka && chmod +x ~/.shortcuts/Oczka"
 
-# --- restart serwera (^python: pasuje tylko do serwera, nie do powłoki ssh, która też ma dev_server.py w poleceniu) ---
-Write-Host 'Restartuję serwer na telefonie...' -ForegroundColor Cyan
-Invoke-Phone "pkill -f '^python dev_server.py' ; sleep 0.3; termux-wake-lock 2>/dev/null; cd ~/$Dir || exit 1; nohup python dev_server.py $Port > ~/$Dir-server.log 2>&1 < /dev/null & sleep 1; pgrep -f '^python dev_server.py' > /dev/null || { cat ~/$Dir-server.log; exit 1; }"
-
-& $adb shell am start -a android.intent.action.VIEW -d "http://localhost:$Port" com.android.chrome | Out-Null
-Write-Host "Gotowe: serwer działa na telefonie, http://localhost:$Port (można odłączyć kabel)" -ForegroundColor Green
+Write-Host 'Gotowe: pliki wgrane. Oczka uruchom skrótem „Oczka” na telefonie (można odłączyć kabel).' -ForegroundColor Green

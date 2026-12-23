@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Detekcja twarzy i gestów pod serwo</title>
+  <title>Oczka</title>
   <link rel="icon" href="data:," />
   <style>
     body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
@@ -32,6 +32,7 @@
 
   <script type="module">
     import { createEyes } from './eyes.js';
+    import { watchShake } from './shake.js';
 
     // lokalne kopie (działa bez internetu); źródło: @mediapipe/tasks-vision@1.5.0
     const BASE = new URL('vendor/mediapipe', location.href).href;
@@ -39,7 +40,6 @@
     const MIN_SCORE = 0.6;     // próg pewności twarzy: wyżej = mniej fałszywych trafień
     const MIN_GESTURE = 0.6;   // próg pewności gestu
     const NUM_HANDS = 1;       // więcej rąk = wolniej
-    const SMOOTH = 1.0;       // wygładzanie X: 1 = brak, mniej = spokojniejsze serwo
 
     // Kamera nie jest między oczkami, więc oczka patrzyłyby lekko obok osoby stojącej na wprost.
     // Przesunięcie kamery względem środka między oczkami (telefon poziomo, patrząc na ekran):
@@ -76,6 +76,61 @@
       modeBtn.textContent = camera ? '👀' : '📷';
     };
 
+    // potrząśnięcie urządzeniem, zależnie od kierunku względem ekranu (czułość: stałe w shake.js)
+    const SHAKE_ACTIONS = {
+      boki: () => eyes.dizzy(),         // w lewo i w prawo: zawroty głowy
+      goraDol: () => eyes.nextStyle(),  // w górę i w dół: następny styl
+      // przodTyl: () => eyes.nextMood(),   // do siebie i od siebie: wolne
+    };
+    const SHAKE_LABELS = { boki: 'na boki', goraDol: 'góra-dół', przodTyl: 'przód-tył' };
+    const shake = watchShake(dir => {
+      console.log('Potrząśnięcie:', dir);
+      if (!asleep) SHAKE_ACTIONS[dir]?.();
+    });
+
+    // sen: tablet leży płasko (ekranem w górę albo w dół) -> oczy zasypiają, kamera i wykrywanie
+    // twarzy / gestów stoją (oszczędność baterii, kamera i tak patrzy w sufit); podniesiony -> budzi się
+    const SLEEP_TILT = 20;        // stopnie: pochylony mniej niż tyle od poziomu = leży płasko
+    const WAKE_TILT = 30;         // podniesiony bardziej niż tyle = wstaje (przerwa między progami: bez migotania)
+    const SLEEP_AFTER_MS = 2000;  // tyle musi leżeć, żeby zasnął
+    const WAKE_AFTER_MS = 300;    // tyle musi być podniesiony, żeby się obudził
+    let asleep = false, sleepSince = null;
+    setInterval(() => {
+      if (!shake.ok) return;
+      const now = performance.now();
+      const want = asleep ? shake.tilt < WAKE_TILT : shake.tilt < SLEEP_TILT;   // true = ma spać
+      if (want === asleep) { sleepSince = null; return; }
+      sleepSince ??= now;
+      if (now - sleepSince >= (asleep ? WAKE_AFTER_MS : SLEEP_AFTER_MS)) { sleepSince = null; setSleep(want); }
+    }, 100);
+
+    function setSleep(v) {
+      asleep = v;
+      eyes.setAsleep(v);
+      console.log(v ? 'Zasypiam' : 'Budzę się');
+      if (v) cameraOff();
+      else cameraOn().catch(err => { console.error(err); show('Błąd kamery: ' + String(err.message || err), 'no'); });
+    }
+
+    // kamera: wyłączana na czas snu i włączana od nowa po przebudzeniu
+    let stream = null;
+    async function cameraOn() {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      if (asleep) { s.getTracks().forEach(t => t.stop()); return; }   // zasnął, zanim kamera ruszyła
+      cameraOff();
+      stream = s;
+      video.srcObject = s;
+      await video.play();
+    }
+    function cameraOff() {
+      stream?.getTracks().forEach(t => t.stop());
+      stream = null;
+      video.srcObject = null;
+    }
+
     // pierwsze dotknięcie: pełny ekran, poziomo, bez wygaszania (przeglądarka wymaga gestu użytkownika)
     let wakeLock = null;
     async function keepAwake() {
@@ -96,7 +151,7 @@
     // do testów wydajności: ?face=GPU&gest=GPU w adresie strony
     const params = new URLSearchParams(location.search);
 
-    // podgląd nastroju na sztywno: ?mood=bored|angry|scared|confused w adresie strony,
+    // podgląd nastroju na sztywno: ?mood=bored|angry|scared|confused|sleep w adresie strony,
     // albo z konsoli (chrome://inspect): eyes.setMood('angry'), eyes.setMood(null) = automatycznie
     eyes.setMood(params.get('mood'));
     window.eyes = eyes;
@@ -123,11 +178,7 @@
       if (!navigator.mediaDevices) throw new Error('brak dostępu do kamery: otwórz stronę przez http://localhost albo https');
 
       show('Uruchamiam kamerę...');
-      video.srcObject = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false
-      });
-      await video.play();
+      if (!asleep) await cameraOn();
 
       show('Ładuję modele...');
       const mp = await import(`${BASE}/vision_bundle.mjs`);
@@ -193,12 +244,16 @@
         minDetectionConfidence: MIN_SCORE
       }, params.get('face') ?? 'CPU');
 
-      let lastVideoTime = -1, smoothX = null;
+      let lastVideoTime = -1;
       let lastTime = performance.now(), count = 0, rate = 0;
       let faceMs = null;
 
       function loop() {
         requestAnimationFrame(loop);
+        if (asleep) {
+          show(`ŚPI: tablet leży płasko (${shake.tilt.toFixed(0)}°), kamera wyłączona`);
+          return;
+        }
         if (video.readyState < 2 || video.currentTime === lastVideoTime) return; // tylko nowe klatki
         lastVideoTime = video.currentTime;
 
@@ -228,7 +283,6 @@
 
         // --- twarz ---
         if (!faces.length) {
-          smoothX = null;
           lines.push('BRAK TWARZY');
         } else {
           // największa twarz = najbliższa osoba
@@ -248,20 +302,18 @@
 
           // X w lustrze: 0 = lewa strona, 0.5 = środek, 1 = prawa strona
           const x = 1 - (b.originX + b.width / 2) / canvas.width;
-          smoothX = smoothX === null ? x : smoothX + SMOOTH * (x - smoothX);
           // oczka: pozycja względem środka między oczkami, nie względem kamery
           // (Y: 0 = góra, 1 = dół; bez dodatkowego wygładzania, oczka wygładzają ruch same)
           const cmToPx = b.width / FACE_WIDTH_CM;
           eyes.setFace(
-            smoothX, (b.originY + b.height / 2) / canvas.height,
+            x, (b.originY + b.height / 2) / canvas.height,
             // gdzie w kadrze jest twarz osoby stojącej na wprost oczek
             0.5 + CAMERA_OFFSET_CM.x * cmToPx / canvas.width,
             0.5 + CAMERA_OFFSET_CM.y * cmToPx / canvas.height,
             b.width / canvas.width   // wielkość twarzy: im bliżej, tym bardziej oczy zbiegają się
           );
 
-          // <- tu później wyślesz smoothX do serwa
-          lines.push(`TWARZ ${Math.round(f.categories[0].score * 100)}% | X: ${smoothX.toFixed(2)}`);
+          lines.push(`TWARZ ${Math.round(f.categories[0].score * 100)}% | X: ${x.toFixed(2)}`);
         }
 
         // --- gesty ---
@@ -280,6 +332,11 @@
             lines.push(hands.landmarks.length ? 'GEST: dłoń, brak gestu' : 'GEST: brak dłoni');
           }
         }
+
+        // --- potrząśnięcie ---
+        lines.push(shake.ok
+          ? `RUCH: ${shake.level.toFixed(1)} m/s², szczyt ${shake.peak.toFixed(1)}, pochylenie ${shake.tilt.toFixed(0)}°` + (shake.last ? ` | ostatnie potrząśnięcie: ${SHAKE_LABELS[shake.last]}` : '')
+          : 'RUCH: brak danych z akcelerometru');
 
         const perf = [`${rate} kl/s`, `twarz ${faceMs.toFixed(0)} ms (${face.delegate})`];
         if (gest.on && gest.ms !== null) perf.push(`gesty ${gest.rate}/s ${gest.ms.toFixed(0)} ms (${gest.delegate})`);

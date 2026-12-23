@@ -1,5 +1,5 @@
 // Style oczu wzorowane na docs/eye-designs.jpeg, nastroje na pozostałych obrazkach z docs/
-// (znudzone, złe, przestraszone, zdziwione). Każdy styl rysuje jedno oko (z brwią / dodatkami)
+// (znudzone, złe, przestraszone, zdziwione, śpiące: docs/eye-sleeping.jpeg). Każdy styl rysuje jedno oko (z brwią / dodatkami)
 // na podstawie stanu z eyes.js.
 //
 // e = { cx, cy, R,            środek i wielkość oka
@@ -9,7 +9,7 @@
 //       lidTop, lidBot,       mrugnięcie: 0 = otwarte, 1 = zamknięte
 //       dilate,               źrenica 0 = wąska .. 1 = szeroka (zaskoczenie)
 //       surprise,             0..1: ktoś się właśnie pojawił
-//       mood,                 { bored, angry, scared, confused }: wagi nastrojów 0..1
+//       mood,                 { bored, angry, scared, confused, sleep }: wagi nastrojów 0..1
 //       t, dpr }
 //
 // Rysujemy w układzie oka: (0, 0) = środek, 1 = połowa szerokości oka, u > 0 = na zewnątrz (do skroni),
@@ -158,7 +158,7 @@ function mixColor(base, ...steps) {
 // dla pojedynczego oka rozbijamy je na dwie wagi: wide i squint.
 function moodsOf(e) {
   const m = e.mood || {}, c = m.confused || 0;
-  return { bored: m.bored || 0, angry: m.angry || 0, scared: m.scared || 0, wide: e.side < 0 ? c : 0, squint: e.side > 0 ? c : 0 };
+  return { bored: m.bored || 0, angry: m.angry || 0, scared: m.scared || 0, wide: e.side < 0 ? c : 0, squint: e.side > 0 ? c : 0, sleep: m.sleep || 0 };
 }
 // liczba, punkt albo lista punktów; warianty = { base, bored: ..., angry: ... } (brak = jak base)
 const nudge = (out, base, v, k) => typeof out === 'number' ? out + k * (v - base) : out.map((o, i) => nudge(o, base[i], v[i], k));
@@ -226,7 +226,8 @@ const ANIME_CUTS = {
   bored: { top: lidLine(-0.22, -0.3, -0.2), bot: u => 0.85 - 0.2 * u * u - 0.4 * u ** 4 },
   angry: { top: lidLine(-0.05, -0.76, -0.7), bot: u => 0.82 - 0.2 * u * u - 0.45 * u ** 4 },
   scared: { lift: u => 0.27 * Math.max(0, 1 - (Math.abs(u) / 0.85) ** 4) },
-  squint: { top: lidLine(-0.12, -0.54, -0.24), bot: u => 0.64 - 0.1 * u * u - (u > 0.3 ? 0.55 * (u - 0.3) ** 2 : 0) }
+  squint: { top: lidLine(-0.12, -0.54, -0.24), bot: u => 0.64 - 0.1 * u * u - (u > 0.3 ? 0.55 * (u - 0.3) ** 2 : 0) },
+  sleep: { close: [1, 1] }   // zamknięte jak przy mrugnięciu: kreska wygięta w dół, nisko
 };
 // brew: krzywa 3. stopnia od zewnętrznego końca (cienkiego) do wewnętrznego (grubego)
 const ANIME_BROW = {
@@ -235,7 +236,8 @@ const ANIME_BROW = {
   angry: [[1.25, -1.92], [0.55, -2.1], [-0.75, -0.6], [-1.5, -0.6]],        // płasko, ostro w dół, płasko przy nosie
   scared: [[1.42, -1.62], [0.6, -2.24], [-0.8, -1.96], [-1.15, -2.55]],       // płaska, koniec zadarty w górę
   wide: [[1.42, -1.68], [0.673, -2.427], [-0.133, -2.567], [-1.0, -2.1]],    // jak zwykła, trochę wyżej
-  squint: [[1.42, -1.44], [0.8, -1.72], [-0.45, -1.25], [-1.08, -1.5]]        // nisko, z falką
+  squint: [[1.42, -1.44], [0.8, -1.72], [-0.45, -1.25], [-1.08, -1.5]],       // nisko, z falką
+  sleep: [[1.42, -1.42], [0.673, -2.18], [-0.133, -2.3], [-1.0, -1.86]]       // jak zwykła, rozluźniona niżej
 };
 // koniec brwi przy nosie: o ile chudnie (w złości ostry szpic, w strachu gruby)
 const ANIME_BROW_END = { base: 0.09, angry: 0.19, scared: 0.03 };
@@ -246,11 +248,12 @@ const ANIME_CREASE = {
   base: [[-0.02, -1.38], [-0.62, -1.56], [-1.0, -1.04]],
   bored: [[0.15, -0.72], [-0.4, -0.86], [-0.95, -0.68]],
   scared: [[-0.02, -1.5], [-0.62, -1.68], [-1.0, -1.16]],
-  squint: [[0.05, -0.92], [-0.4, -1.04], [-0.85, -0.9]]
+  squint: [[0.05, -0.92], [-0.4, -1.04], [-0.85, -0.9]],
+  sleep: [[-0.2, -0.62], [-0.62, -0.78], [-0.95, -0.4]]   // krótki łuk nad wewnętrzną połową zamkniętego oka
 };
 
 const anime = {
-  name: 'anime', label: 'Anime', bg: BG,
+  name: 'anime', label: 'Anime', bg: BG, zzz: '#a9d2ff',
   draw(ctx, e) {
     const ink = '#05070d';
     const w = moodsOf(e);
@@ -316,10 +319,11 @@ const anime = {
     const lash = ed.top.concat(ed.bot.slice(N - 7, N - 1).reverse());
     const k = n / (lash.length - 1);
     ctx.fillStyle = ink;
+    const lashW = 1 + 0.5 * w.sleep;   // we śnie kreska rzęs grubsza, jak na obrazku
     strip(ctx, lash, () => -0.015, s => {
       if (s > k) return 0.14 * (1 - (s - k) / (1 - k)) ** 1.2;
       const q = s / k;
-      return (0.2 + 0.07 * ramp(q, 0.5, 0.8) - 0.13 * ramp(q, 0.85, 1)) * ramp(q, 0.08, 0.3);
+      return lashW * (0.2 + 0.07 * ramp(q, 0.5, 0.8) - 0.13 * ramp(q, 0.85, 1)) * ramp(q, 0.08, 0.3);
     });
 
     // rzęsy-"ogonki" w zewnętrznym kąciku (q = miejsce na krawędzi powieki, off = odsunięcie od niej)
@@ -335,6 +339,17 @@ const anime = {
 
     // cienka dolna kreska
     brush(ctx, ed.bot.slice(Math.round(n * 0.25), Math.round(n * 0.88) + 1), s => 0.065 * hump(s) ** 0.7);
+
+    // śpiące: dolne rzęsy w dół i na zewnątrz w zewnętrznej połowie, cienka fałda tuż nad kreską przy nosie
+    if (w.sleep) {
+      ctx.globalAlpha = w.sleep;
+      for (const [q, dx, dy, lw] of [[0.55, 0.08, 0.2, 0.07], [0.7, 0.16, 0.22, 0.08], [0.84, 0.27, 0.18, 0.085]]) {
+        const b = at(q, -0.12);
+        brush(ctx, curve(b, [b[0] + dx * 0.3, b[1] + dy * 0.6], [b[0] + dx, b[1] + dy], 10), s => lw * (1 - s) ** 0.8);
+      }
+      brush(ctx, shift(ed.top.slice(Math.round(n * 0.12), Math.round(n * 0.45) + 1), 0, -0.17), s => 0.045 * hump(s) ** 0.7);
+      ctx.globalAlpha = 1;
+    }
 
     // fałda powieki nad wewnętrzną połową oka (z delikatnym cieniem); w złości chowa się pod brwią
     const raise = 0.22 * e.surprise - 0.08 * e.gy;
@@ -402,7 +417,8 @@ const TOON_LID_UP = {   // górna otwarta: nad okiem
   base: [[-1.3, -1.7], [0, -1.6], [1.3, -1.7]],
   bored: [[-1.2, -0.08], [0.025, -0.345], [1.25, 0.31]], // ciężka powieka do połowy: łuk, przy skroni opada
   angry: [[-1.15, -0.42], [0.1, -1.37], [1.2, -1.6]],   // skośnie, schowana pod dolną krawędzią brwi
-  squint: [[-1.15, -0.05], [0, -0.05], [1.15, 0.04]]
+  squint: [[-1.15, -0.05], [0, -0.05], [1.15, 0.04]],
+  sleep: [[-1.25, 0.5], [0, 1.4], [1.25, 0.42]]         // zamknięta, kreska nisko i mocno wygięta
 };
 const TOON_LID_LOW = {  // dolna otwarta: łuk wygięty w górę, wychodzi poza oko
   base: [[-0.55, 1.45], [0.29, 0.95], [1.12, 0.93]],
@@ -411,9 +427,10 @@ const TOON_LID_LOW = {  // dolna otwarta: łuk wygięty w górę, wychodzi poza 
   angry: [[-0.9, 1.55], [0.1, 1.62], [1.0, 1.5]],
   scared: [[-0.6, 1.62], [0.1, 1.78], [0.75, 1.55]],
   wide: [[-0.9, 1.55], [0.1, 1.62], [1.0, 1.5]],
-  squint: [[-1.1, 0.8], [0, 0.66], [1.1, 0.62]]
+  squint: [[-1.1, 0.8], [0, 0.66], [1.1, 0.62]],
+  sleep: [[-1.25, 0.5], [0, 1.4], [1.25, 0.42]]
 };
-const TOON_LOW_W = { base: 0.11, bored: 0.045, angry: 0, scared: 0.045, wide: 0, squint: 0.1 };
+const TOON_LOW_W = { base: 0.11, bored: 0.045, angry: 0, scared: 0.045, wide: 0, squint: 0.1, sleep: 0.13 };
 const TOON_MEET = [[-1.3, 0.5], [0, 0.78], [1.3, 0.45]];          // tu się spotykają przy zamknięciu
 const lidCurve = (a, b, k) => curve(mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k), 20);
 // brew: krzywa 3. stopnia od zewnętrznego końca (cienkiego) do wewnętrznego (grubego); zmierzone na obrazkach
@@ -432,7 +449,7 @@ const TOON_BROW_W = {
 const TOON_IRIS = { base: 1, bored: 0.92, angry: 0.97, scared: 0.6 };
 
 const toon = {
-  name: 'toon', label: 'Toon', bg: BG,
+  name: 'toon', label: 'Toon', bg: BG, zzz: '#ffc84d',
   draw(ctx, e) {
     const ink = '#06070b';
     const w = moodsOf(e);
@@ -517,7 +534,7 @@ const toon = {
       lg.addColorStop(0, mixColor('#2b3e52', ['#c88a44', w.bored]));
       lg.addColorStop(1, mixColor('#3a5068', ['#d59a52', w.bored]));
       ctx.fillStyle = lg;
-      ctx.globalAlpha = 1 - hide;
+      ctx.globalAlpha = (1 - hide) * (1 - w.sleep);   // we śnie przez zamkniętą powiekę widać tło
       ctx.fill(lid);
       ctx.globalAlpha = 1;
       if (w.bored) {
@@ -561,6 +578,16 @@ const toon = {
       ctx.fillStyle = ink;
       strip(ctx, TOON_RIM, () => 0, s => -(0.12 + 0.1 * w.scared) * hump(s) ** 0.8);
     };
+    // śpiące: z obrysu zostają cienkie łuki po bokach gałki (bez czubka, dół zakrywa kreska powieki)
+    if (w.sleep) {
+      ctx.save();
+      ctx.globalAlpha = w.sleep;
+      ctx.beginPath(); ctx.rect(-3, -0.98, 6, 1.5); ctx.clip();
+      ctx.lineWidth = 0.065; ctx.strokeStyle = ink;
+      ctx.stroke(TOON_BALL);
+      ctx.restore();
+      ctx.globalAlpha = 1 - w.sleep;
+    }
     if (hide > 0.001) {
       ctx.save(); ctx.clip(lidTo(3)); rim(); ctx.restore();
       ctx.save();
@@ -576,6 +603,7 @@ const toon = {
       ctx.restore();
     } else rim();
     ctx.restore();
+    ctx.globalAlpha = 1;
 
     // dolna powieka: kreska wychodząca poza oko; w nastrojach cienki "worek" pod gałką albo nic
     // (kolor od nowa: restore() przywrócił ten sprzed rysowania oka, np. biały od napisu ze stylem)
@@ -614,6 +642,12 @@ const toon = {
       if (e.side < 0) drop(ctx, 1.38, -0.2, 0.085);
       else { drop(ctx, 1.34, -0.55, 0.11); drop(ctx, 1.42, 0.6, 0.05); }
     }
+    if (w.sleep) {   // krótkie rzęsy przy zewnętrznym końcu kreski: dwie pod nią, jedna nad
+      ctx.globalAlpha = w.sleep;
+      mark(ctx, [0.42, 1.06], [0.62, 1.08], [0.8, 0.95], 0.045);
+      mark(ctx, [0.5, 1.22], [0.72, 1.22], [0.9, 1.06], 0.04);
+      mark(ctx, [0.35, 0.72], [0.55, 0.66], [0.75, 0.55], 0.04);
+    }
     if (w.squint) {
       ctx.globalAlpha = w.squint;
       ctx.fillStyle = ink;
@@ -645,7 +679,9 @@ const MONSTER_CUTS = {
   bored: { top: poly(-0.155, -0.216, 0.285, -0.07) },
   angry: { top: poly(-0.484, -0.623, 0.534, 0.372) },
   wide: { lift: u => (0.1 + 0.08 * Math.max(0, -u)) * clamp01((u + 0.98) / 0.15) },
-  squint: { top: poly(-0.393, -0.261, 0.469, -0.139), bot: poly(0.75, -0.072, -0.336, -0.175) }
+  squint: { top: poly(-0.393, -0.261, 0.469, -0.139), bot: poly(0.75, -0.072, -0.336, -0.175) },
+  // śpiące: obie powieki schodzą się na linii nisko przy nosie, wyżej przy skroni, lekko wygiętej w dół
+  sleep: { top: lidLine(0.5, 0.37, -0.07), bot: lidLine(0.5, 0.37, -0.07) }
 };
 // rogi: [podstawa w cieniu, kontrolny, czubek, kontrolny, druga podstawa, kontrolny podstawy],
 // zmierzone na obrazkach. Zewnętrzny jak pazur, wypukły od skroni; wewnętrzny zwykle zagięty w dół
@@ -706,7 +742,7 @@ function lens(rx, ry, p, n = 16) {
 }
 
 const monster = {
-  name: 'monster', label: 'Potwór', bg: BG,
+  name: 'monster', label: 'Potwór', bg: BG, zzz: '#8cf06a',
   draw(ctx, e) {
     const ink = '#08130e';
     const w = moodsOf(e);
@@ -833,6 +869,7 @@ const monster = {
     }
 
     if (w.bored) monsterLid(ctx, ed, w.bored, ink);
+    if (w.sleep) monsterSleep(ctx, ed, w.sleep, ink);
     if (w.angry) monsterRidge(ctx, ed, w.angry, ink);
 
     // linia głowy (w złości zakrywa ją wał brwiowy, w strachu wał między rogami) i rogi
@@ -885,6 +922,49 @@ function monsterLid(ctx, ed, k, ink) {
   edge.push([ex + 0.08, ey + 0.025], [ex + 0.16, ey + 0.045]);
   ctx.fillStyle = ink;
   brush(ctx, edge, s => 0.11 * Math.min(1, s / 0.06, (1 - s) / 0.05));
+  ctx.restore();
+}
+
+// sen: całe oko przykrywają błyszczące zielone powieki: górna jasna i wypukła, dolna ciemniejsza,
+// między nimi gruba kreska zamknięcia
+// (rysujemy je tylko nad i pod szparą oka, więc przy zasypianiu naprawdę zjeżdżają, a nie przenikają)
+function monsterSleep(ctx, ed, k, ink) {
+  const upper = polygon(MONSTER.top.concat(ed.top.slice().reverse()));
+  const lower = polygon(ed.bot.concat(MONSTER.bot.slice().reverse()));
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, 3 * k);
+  const lg = ctx.createLinearGradient(0, 0, 0, 1);
+  lg.addColorStop(0, '#5f9a3e'); lg.addColorStop(1, '#3d6e34');
+  ctx.fillStyle = lg;
+  ctx.fill(lower);
+  // górna powieka: najjaśniejsza na środku, ciemniejsza ku brzegom
+  const ug = ctx.createRadialGradient(0.05, -0.15, 0.05, 0.05, -0.2, 1.1);
+  ug.addColorStop(0, '#a6d65e'); ug.addColorStop(0.45, '#86c04f'); ug.addColorStop(0.8, '#5c9a40'); ug.addColorStop(1, '#3f7334');
+  ctx.fillStyle = ug;
+  ctx.fill(upper);
+  ctx.save();
+  ctx.clip(upper);
+  // połysk: łuk wzdłuż górnej krawędzi i kropki światła (w kierunkach ekranu nie trzeba: są rozsiane)
+  ctx.fillStyle = 'rgba(225,255,190,0.35)';
+  brush(ctx, shift(MONSTER.top.slice(8, 27), 0, 0.17), s => 0.07 * hump(s));
+  ctx.fillStyle = 'rgba(230,255,190,0.6)';
+  for (const [x, y, r] of [[-0.42, -0.42, 0.07], [-0.55, -0.22, 0.05], [-0.4, -0.08, 0.045], [0.55, -0.45, 0.04]]) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+  // fałdy dolnej powieki pod kreską
+  ctx.save();
+  ctx.clip(lower);
+  ctx.fillStyle = 'rgba(20,50,20,0.55)';
+  brush(ctx, shift(ed.bot.slice(6, 28), 0, 0.17), s => 0.035 * hump(s) ** 0.7);
+  brush(ctx, shift(ed.bot.slice(10, 24), 0, 0.33), s => 0.03 * hump(s) ** 0.7);
+  ctx.restore();
+  ctx.strokeStyle = ink; ctx.lineWidth = 0.07;
+  ctx.stroke(MONSTER_SHAPE);
+  // kreska zamknięcia (krawędź górnej powieki): gruba w środku, cienka na końcach
+  ctx.globalAlpha = k;
+  ctx.fillStyle = ink;
+  brush(ctx, ed.top, s => 0.03 + 0.1 * hump(s) ** 0.6);
   ctx.restore();
 }
 

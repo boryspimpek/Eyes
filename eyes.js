@@ -4,10 +4,13 @@
 // oraz size: szerokość twarzy jako ułamek szerokości obrazu (im bliżej, tym większa).
 // setMood(name): nastrój z MOODS na sztywno (podgląd) albo null = automatycznie.
 // nextMood(): następny nastrój z FACE_MOODS (gest ✊); działa, gdy ktoś jest przed oczami.
+// dizzy(): zawroty głowy po potrząśnięciu: źrenice kręcą się w kółko i powoli dochodzą do siebie.
+// setAsleep(true/false): sen (zamknięte oczy, wolny oddech, „Z z z”); ma pierwszeństwo przed wszystkim
+// poza setMood. Po przebudzeniu oczy mrugają dwa razy.
 // Automatycznie: gdy nikogo nie widać, oczy się nudzą; gdy ktoś jest, mają nastrój wybrany przez nextMood.
 import { STYLES } from './eye_styles.js';
 
-export const MOODS = ['bored', 'angry', 'scared', 'confused'];
+export const MOODS = ['bored', 'angry', 'scared', 'confused', 'sleep'];
 // kolejność nastrojów pod gestem ✊, gdy ktoś jest przed oczami (null = zwykłe oczy)
 const FACE_MOODS = [null, 'angry', 'scared', 'confused'];
 const MOOD_LABELS = { normal: 'Zwykłe', angry: 'Złe', scared: 'Przestraszone', confused: 'Zdziwione' };
@@ -20,6 +23,11 @@ const CROSS_EYE = 0.9;      // jak mocno oczy zbiegają się, gdy twarz jest bli
 const LABEL_MS = 1500;      // jak długo widać nazwę stylu / nastroju po przełączeniu
 const MOOD_SPEED = 3;       // szybkość zmiany nastroju (więcej = szybciej)
 const SHAKE = 0.035;        // drżenie oczu w strachu
+const DIZZY_MS = 2500;      // jak długo kręci się w oczach po potrząśnięciu
+const DIZZY_SPEED = 11;     // szybkość kręcenia źrenic (rad/s)
+const FALL_ASLEEP = 1.2;    // szybkość zamykania oczu przy zasypianiu (budzą się w tempie MOOD_SPEED)
+const BREATH = 1.7, BREATH_SLEEP = 0.9;   // tempo „oddechu” (rad/s): zwykłe i we śnie (wolniejsze, głębsze)
+const ZZZ_S = 3.6;          // ile sekund jedno „Z” unosi się i znika
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -46,6 +54,9 @@ export function createEyes(canvas) {
   let surprise = 0;                 // 0..1: brwi w górę, duże źrenice (gdy ktoś się pojawi)
   let dilate = 0.35;                // 0..1: wielkość źrenicy
   let cross = 0;                    // zbieżność oczu
+  let dizzyStart = -Infinity;       // początek zawrotów głowy (dizzy)
+  let asleep = false;
+  let breath = 0;                   // faza „oddechu” (liczona krokami, bo tempo zmienia się we śnie)
   let blinkStart = -Infinity, nextBlink = performance.now() + rand(1500, 4000);
   let lastT = performance.now();
 
@@ -104,6 +115,37 @@ export function createEyes(canvas) {
     return true;
   }
 
+  function dizzy() {
+    dizzyStart = performance.now();
+    blinkStart = dizzyStart;          // mrugnięcie jak po wstrząsie
+  }
+
+  function setAsleep(v) {
+    if (asleep && !v) {   // przebudzenie: dwa mrugnięcia
+      blinkStart = performance.now() + 250;
+      nextBlink = blinkStart + 380;
+    }
+    asleep = !!v;
+  }
+
+  // „Z z z” unoszące się ukośnie w górę od (x, y): każde rośnie, odpływa i znika, potem rodzi się od nowa
+  function drawZzz(t, x, y, R, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = R * 0.12;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 3; i++) {
+      const p = (t / 1000 / ZZZ_S + i / 3) % 1;        // 0 = narodziny, 1 = koniec
+      const size = R * (0.18 + 0.3 * p);
+      ctx.globalAlpha = mood.sleep * Math.min(1, p / 0.15, (1 - p) / 0.3);
+      ctx.font = `bold ${Math.round(size)}px sans-serif`;
+      ctx.fillText('Z', x + R * 0.45 * p + Math.sin(p * 9) * R * 0.04, y - R * 0.75 * p);
+    }
+    ctx.restore();
+  }
+
   function frame(t) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (t - lastT) / 1000);
@@ -124,8 +166,11 @@ export function createEyes(canvas) {
       look.y = rand(-0.3, 0.4);
       wanderAt = t + rand(1500, 4000);
     }
-    const want = forcedMood ?? (idle ? 'bored' : faceMood);
-    for (const m of MOODS) mood[m] = approach(mood[m], m === want ? 1 : 0, MOOD_SPEED, dt);
+    const want = forcedMood ?? (asleep ? 'sleep' : idle ? 'bored' : faceMood);
+    for (const m of MOODS) {
+      const target = m === want ? 1 : 0;
+      mood[m] = approach(mood[m], target, m === 'sleep' && target ? FALL_ASLEEP : MOOD_SPEED, dt);
+    }
 
     // drobne drgnięcia, tylko gdy patrzy na kogoś
     if (t > nextMicro) {
@@ -143,22 +188,33 @@ export function createEyes(canvas) {
 
     if (t > nextBlink) { blinkStart = t; nextBlink = t + rand(2000, 6000); }
     const p = (t - blinkStart) / BLINK_MS;
-    const blink = p >= 0 && p < 1 ? 1 - Math.abs(p * 2 - 1) : 0;
+    // we śnie nie mruga (zamknięte oczy i tak zamknięte; u niektórych stylów mrugnięcie przesuwa kreskę)
+    const blink = (p >= 0 && p < 1 ? 1 - Math.abs(p * 2 - 1) : 0) * (1 - mood.sleep);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
     // "oddech": całość delikatnie faluje
     const R = Math.min(W * 0.17, H * 0.28);
-    const cy = H * 0.57 + Math.sin(t / 1000 * 1.7) * R * 0.025;
+    breath += dt * (BREATH + (BREATH_SLEEP - BREATH) * mood.sleep);
+    const cy = H * 0.57 + Math.sin(breath) * R * (0.025 + 0.035 * mood.sleep);
     const shake = SHAKE * mood.scared * Math.sin(t * 0.07);
+    // zawroty: źrenice krążą w przeciwne strony, krąg maleje do zera; k = 1 na początku, 0 na końcu
+    const k = clamp(1 - (t - dizzyStart) / DIZZY_MS, 0, 1);
+    const spin = (t - dizzyStart) / 1000 * DIZZY_SPEED;
+    // k > 0 sprawdzamy osobno: przed pierwszym potrząśnięciem spin = Infinity, a cos(Infinity) * 0 = NaN
+    const r = 0.75 * k * k;
+    const dz = k > 0 ? { x: Math.cos(spin) * r, y: Math.sin(spin) * r } : { x: 0, y: 0 };
     const common = {
-      cy, R, midX: W / 2, gy: cur.y, dilate, surprise, mood, t, dpr,
+      cy, R, midX: W / 2, dilate, surprise, mood, t, dpr,
       lidTop: blink, lidBot: blink
     };
     const style = STYLES[styleIndex];
-    style.draw(ctx, { ...common, cx: W * 0.31, side: -1, gx: clamp(cur.x + cross + shake, -1, 1) });
-    style.draw(ctx, { ...common, cx: W * 0.69, side: 1, gx: clamp(cur.x - cross + shake, -1, 1) });
+    const gx = cur.x * (1 - k), gy = cur.y * (1 - k);   // w zawrotach oczy nie patrzą na twarz
+    style.draw(ctx, { ...common, cx: W * 0.31, side: -1, gx: clamp(gx + dz.x + cross + shake, -1, 1), gy: clamp(gy + dz.y, -1, 1) });
+    style.draw(ctx, { ...common, cx: W * 0.69, side: 1, gx: clamp(gx - dz.x - cross + shake, -1, 1), gy: clamp(gy + dz.y, -1, 1) });
+
+    if (mood.sleep > 0.01) drawZzz(t, W * 0.69 + R * 0.95, cy - R * 0.85, R, style.zzz ?? '#cfe0ff');
 
     // nazwa stylu / nastroju po przełączeniu
     const left = labelUntil - t;
@@ -177,6 +233,8 @@ export function createEyes(canvas) {
     setFace,
     nextStyle,
     nextMood,
+    dizzy,
+    setAsleep,
     setMood(name) { forcedMood = MOODS.includes(name) ? name : null; },
     setVisible(v) { visible = v; }
   };

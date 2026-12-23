@@ -15,6 +15,8 @@ runs offline in Chrome on an Android phone held in landscape.
   - The eyes blink.
   - With nobody in view, they look around and get bored.
   - When someone appears after a while, they look surprised.
+  - Laid flat, the eyes fall asleep and the camera turns off. Pick the device up and they wake.
+- **Shake control:** shaking the device side to side makes the eyes dizzy; up and down changes the style.
 - **Gesture control:** hand gestures are recognised in a Web Worker, so face tracking stays smooth.
 - **No internet needed:** MediaPipe and its models are bundled in the repo.
 - **No build step:** the app is plain ES modules. Edit a file and reload the page.
@@ -26,6 +28,9 @@ runs offline in Chrome on an Android phone held in landscape.
 | ✌️ Victory sign held for ~0.4 s | Next style (remembered between visits) |
 | ✊ Fist held for ~0.4 s | Next mood: normal → angry → scared → confused (only when a face is in view) |
 | Nobody in view for 2.5 s | The eyes get bored and look around |
+| Shake side to side | The eyes get dizzy |
+| Shake up and down | Next style |
+| Lay the device flat for 2 s | The eyes fall asleep and the camera turns off; pick it up to wake them |
 | 📷 button | Show the camera preview |
 
 **URL parameters**
@@ -60,8 +65,8 @@ the phone.
 1. In Termux, install the packages: `pkg install python openssh`.
 2. Set a password with `passwd` and start the SSH server with `sshd`.
 3. On the PC, run `.\deploy.ps1 -Setup` once. It installs an SSH key and asks for the password.
-4. For later updates, run `.\deploy.ps1`. It copies the files to `~/Eyes`, starts the server
-   on port 8000 and opens the page.
+4. For later updates, run `.\deploy.ps1`. It stops the old server and copies the files to
+   `~/Eyes`. It does not start the server: the `Oczka` shortcut below does that.
 
 The [Termux:Widget](https://github.com/termux/termux-widget) shortcut in `shortcuts/Oczka`
 starts the server and opens the eyes from the home screen.
