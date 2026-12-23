@@ -1,0 +1,5 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Skrót na pulpit (Termux:Widget): zatrzymuje serwer oczek i zwalnia termux-wake-lock,
+# chyba że działa jeszcze symulator Hexapoda.
+pkill -f '^python dev_server.py'
+pgrep -f '^python simulator.py' > /dev/null || termux-wake-unlock

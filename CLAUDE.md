@@ -21,6 +21,7 @@ zwykłe moduły ES, edytujesz plik i odświeżasz stronę.
 | `dev.ps1` | Praca na żywo: serwer na PC + `adb reverse`, telefon otwiera `http://localhost:5500`. |
 | `deploy.ps1` | Wgranie na telefon do Termux (`~/Eyes`); zatrzymuje stary serwer, nowego nie uruchamia (robi to skrót „Oczka”). |
 | `shortcuts/Oczka` | Skrót na pulpit telefonu (Termux:Widget): startuje serwer i otwiera oczka. |
+| `shortcuts/Oczka stop` | Skrót: zatrzymuje serwer i zwalnia `termux-wake-lock` (chyba że działa symulator Hexapoda). |
 | `models/`, `vendor/mediapipe/` | Modele i lokalna kopia `@mediapipe/tasks-vision@1.5.0`. Nie edytować. |
 
 ## Uruchamianie

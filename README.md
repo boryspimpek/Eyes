@@ -70,7 +70,8 @@ the phone.
    `~/Eyes`. It does not start the server: the `Oczka` shortcut below does that.
 
 The [Termux:Widget](https://github.com/termux/termux-widget) shortcut in `shortcuts/Oczka`
-starts the server and opens the eyes from the home screen.
+starts the server and opens the eyes from the home screen. `shortcuts/Oczka stop` stops the
+server and releases the wake lock. Closing Termux with `exit` leaves the server running.
 
 ## Project layout
 

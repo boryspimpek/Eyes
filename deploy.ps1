@@ -67,10 +67,12 @@ try {
 } finally { Pop-Location }
 Invoke-Phone "rm -rf ~/$Dir.old; if [ -e ~/$Dir ]; then mv ~/$Dir ~/$Dir.old; fi; mv ~/$Dir.new ~/$Dir && rm -rf ~/$Dir.old"
 
-# --- skrót na pulpit (Termux:Widget czyta ~/.shortcuts) ---
+# --- skróty na pulpit (Termux:Widget czyta ~/.shortcuts) ---
 Invoke-Phone "mkdir -p ~/.shortcuts"
-& scp -P 8022 @opts -o BatchMode=yes -q "$PSScriptRoot\shortcuts\Oczka" "${PhoneHost}:.shortcuts/Oczka"
-if ($LASTEXITCODE -ne 0) { Stop-Deploy 'Kopiowanie skrótu nie powiodło się.' }
-Invoke-Phone "sed -i 's/\r$//' ~/.shortcuts/Oczka && chmod +x ~/.shortcuts/Oczka"
+foreach ($name in @('Oczka', 'Oczka stop')) {
+    & scp -P 8022 @opts -o BatchMode=yes -q "$PSScriptRoot\shortcuts\$name" "${PhoneHost}:.shortcuts/$name"
+    if ($LASTEXITCODE -ne 0) { Stop-Deploy "Kopiowanie skrótu „$name” nie powiodło się." }
+    Invoke-Phone "sed -i 's/\r$//' ~/.shortcuts/'$name' && chmod +x ~/.shortcuts/'$name'"
+}
 
 Write-Host 'Gotowe: pliki wgrane. Oczka uruchom skrótem „Oczka” na telefonie (można odłączyć kabel).' -ForegroundColor Green
